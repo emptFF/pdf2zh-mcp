@@ -418,6 +418,7 @@ class TaskManager:
                         input_pdf,
                         max_bytes=self.settings.max_file_size_bytes,
                         timeout_seconds=self.settings.download_timeout_seconds,
+                        allow_private_ips=self.settings.allow_private_ips,
                     )
                     logger.info("Task %s downloaded input PDF (%d bytes)", task.task_id, size)
                 elif upload_id is not None:

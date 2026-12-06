@@ -124,10 +124,11 @@ def validate_url_syntax(url: str) -> tuple[str, str, int]:
     return cleaned, parsed.hostname, port
 
 
-async def validate_url_ssrf(url: str) -> str:
-    """Validate URL syntax and ensure all DNS records point to public IPs."""
+async def validate_url_ssrf(url: str, *, allow_private_ips: bool = True) -> str:
+    """Validate URL syntax and optionally enforce public-IP-only DNS resolution."""
     cleaned, hostname, port = validate_url_syntax(url)
-    await asyncio.to_thread(_resolve_and_verify_host, hostname, port)
+    if not allow_private_ips:
+        await asyncio.to_thread(_resolve_and_verify_host, hostname, port)
     return cleaned
 
 
@@ -136,9 +137,10 @@ async def download_pdf_from_url(
     dest_path: Path,
     max_bytes: int,
     timeout_seconds: int = 60,
+    allow_private_ips: bool = True,
 ) -> int:
-    """Download a PDF from an external HTTP(S) URL with SSRF and size protection."""
-    current_url = await validate_url_ssrf(url)
+    """Download a PDF from an HTTP(S) URL with optional SSRF and size protection."""
+    current_url = await validate_url_ssrf(url, allow_private_ips=allow_private_ips)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dest_path.with_suffix(".pdf.part")
 
@@ -154,7 +156,9 @@ async def download_pdf_from_url(
                         if redirect_count >= _MAX_REDIRECTS:
                             raise SecurityError("Too many HTTP redirects")
                         next_url = urljoin(current_url, location)
-                        current_url = await validate_url_ssrf(next_url)
+                        current_url = await validate_url_ssrf(
+                            next_url, allow_private_ips=allow_private_ips
+                        )
                         continue
 
                     if response.status_code >= 400:

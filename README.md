@@ -6,7 +6,7 @@
 - **依赖隔离**：使用 `uv` 将独立的 Python 3.12 与虚拟环境安装到 `/opt/mcp`，升级上游镜像不影响 MCP。
 - **Bearer Token 认证**：所有 `/mcp` 与 `/upload` 请求均需 `Authorization: Bearer <MCP_BEARER_TOKEN>`；agent 不传任何翻译 API Key，密钥只保留在服务端配置中。
 - **异步任务与重启持久化**：任务元数据持久化在输出目录的 `<task_id>/task.json`，限制并发数（默认 1），重启后已完成任务与随机令牌下载链接仍可用。
-- **安全防护**：`file_url` 仅允许 `http/https` 并拦截内网/回环/保留地址（含重定向 SSRF 检查），限制文件大小并校验 `%PDF-` 文件头。
+- **安全防护**：`file_url` 仅允许 `http/https`，默认允许内网 IP（可通过 `MCP_ALLOW_PRIVATE_IPS=false` 开启严格公网 IP 校验），限制文件大小并校验 `%PDF-` 文件头。
 
 详细设计背景与验收标准见 [HANDOFF.md](HANDOFF.md)。
 
@@ -38,6 +38,7 @@
 | `MCP_TASK_TIMEOUT_SECONDS` | 否 | `1800` | 单任务最长执行时间（秒） |
 | `MCP_ALLOWED_SERVICES` | 否 | 全部已配置+免费服务 | 可选白名单，逗号分隔（如 `DeepSeek,OpenAICompatible,SiliconFlowFree`） |
 | `MCP_ALLOWED_HOSTS` | 否 | 关闭 Host 校验 | 可选 DNS Rebinding Host 白名单（逗号分隔） |
+| `MCP_ALLOW_PRIVATE_IPS` | 否 | `true` | 是否允许 `file_url` 访问内网/私有 IP（设为 `false` 仅允许公网 IP） |
 | `PDF2ZH_BIN` | 否 | `pdf2zh` | `pdf2zh` 可执行文件路径 |
 
 ## 部署步骤

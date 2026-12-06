@@ -87,7 +87,9 @@ def create_app(settings: ServerSettings | None = None) -> Any:
 
         clean_url: str | None = None
         if file_url is not None:
-            clean_url = await validate_url_ssrf(file_url)
+            clean_url = await validate_url_ssrf(
+                file_url, allow_private_ips=cfg.allow_private_ips
+            )
 
         record = task_manager.submit_task(
             service=resolved_service,

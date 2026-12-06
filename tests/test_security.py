@@ -62,6 +62,16 @@ def test_verify_bearer_token():
         "file:///etc/passwd",
         "ftp://example.com/a.pdf",
         "http://user:pass@93.184.216.34/a.pdf",
+    ],
+)
+async def test_url_blocks_invalid_scheme_or_credentials(bad_url: str):
+    with pytest.raises(SecurityError):
+        await validate_url_ssrf(bad_url, allow_private_ips=True)
+
+
+@pytest.mark.parametrize(
+    "private_url",
+    [
         "http://127.0.0.1/a.pdf",
         "http://10.0.0.1/a.pdf",
         "http://172.16.0.1/a.pdf",
@@ -71,11 +81,12 @@ def test_verify_bearer_token():
         "http://[::ffff:127.0.0.1]/a.pdf",
     ],
 )
-async def test_ssrf_blocks_disallowed_urls(bad_url: str):
+async def test_private_ips_allowed_by_default_and_blocked_when_strict(private_url: str):
+    assert await validate_url_ssrf(private_url, allow_private_ips=True) == private_url
     with pytest.raises(SecurityError):
-        await validate_url_ssrf(bad_url)
+        await validate_url_ssrf(private_url, allow_private_ips=False)
 
 
 async def test_ssrf_allows_public_ip():
     url = "https://93.184.216.34/sample.pdf"
-    assert await validate_url_ssrf(url) == url
+    assert await validate_url_ssrf(url, allow_private_ips=False) == url

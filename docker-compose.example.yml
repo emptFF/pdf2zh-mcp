@@ -35,6 +35,7 @@ services:
       - MCP_BEARER_TOKEN=${MCP_BEARER_TOKEN}           # 放在 .env，不要提交
       - MCP_PUBLIC_BASE_URL=${MCP_PUBLIC_BASE_URL:-}   # 例如 https://mcp.example.com
       - MCP_MAX_CONCURRENT=${MCP_MAX_CONCURRENT:-1}
+      - MCP_ALLOW_PRIVATE_IPS=${MCP_ALLOW_PRIVATE_IPS:-true}
       - MCP_OUTPUT_DIR=/app/pdf2zh_files
 
 # 首次部署前，先在容器内初始化独立虚拟环境（只需运行一次）：

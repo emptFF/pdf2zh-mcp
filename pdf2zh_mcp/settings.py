@@ -21,6 +21,17 @@ def _env_int(name: str, default: int, minimum: int = 1) -> int:
     return value
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"Environment variable {name} must be a boolean, got {raw!r}")
+
+
 @dataclass(frozen=True)
 class ServerSettings:
     bearer_token: str
@@ -37,6 +48,7 @@ class ServerSettings:
     task_timeout_seconds: int = 1800
     allowed_services: tuple[str, ...] | None = None
     allowed_hosts: tuple[str, ...] | None = None
+    allow_private_ips: bool = True
     log_level: str = "INFO"
 
     @classmethod
@@ -89,6 +101,7 @@ class ServerSettings:
             ),
             allowed_services=allowed_services,
             allowed_hosts=allowed_hosts,
+            allow_private_ips=_env_bool("MCP_ALLOW_PRIVATE_IPS", default=True),
             log_level=os.environ.get("MCP_LOG_LEVEL", "INFO").strip().upper() or "INFO",
         )
 
