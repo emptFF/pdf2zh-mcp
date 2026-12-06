@@ -1,0 +1,39 @@
+# 示例，路径按实际情况修改。两个服务使用同一个原版镜像。
+services:
+  pdf2zh-next:
+    image: awwaawwa/pdfmathtranslate-next
+    container_name: pdf2zh-next
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:37860:7860"
+    volumes:
+      - /docker-app/pdf-to-zh/config/config.toml:/config/config.toml
+      - /docker-app/pdf-to-zh/config/auth.txt:/config/auth.txt
+      - /docker-app/pdf-to-zh/userconfig:/root/.config/pdf2zh
+      - /docker-app/pdf-to-zh/output:/app/pdf2zh_files
+    environment:
+      - PDF2ZH_CONFIG_FILE=/config/config.toml
+      - PDF2ZH_GUI=True
+      - HF_ENDPOINT=https://hf-mirror.com
+
+  pdf2zh-mcp:
+    image: awwaawwa/pdfmathtranslate-next
+    container_name: pdf2zh-mcp
+    restart: unless-stopped
+    init: true
+    command: ["/opt/mcp/.venv/bin/python", "/opt/mcp/server.py"]
+    ports:
+      - "127.0.0.1:37861:8000"
+    volumes:
+      - /docker-app/pdf-to-zh/mcp:/opt/mcp
+      - /docker-app/pdf-to-zh/userconfig:/root/.config/pdf2zh
+      - /docker-app/pdf-to-zh/config/config.toml:/config/config.toml:ro
+      - /docker-app/pdf-to-zh/output:/app/pdf2zh_files
+    environment:
+      - PDF2ZH_CONFIG_FILE=/config/config.toml
+      - HF_ENDPOINT=https://hf-mirror.com
+      - MCP_BEARER_TOKEN=${MCP_BEARER_TOKEN}   # 放在 .env，不要提交
+
+# 备选：单容器。在 pdf2zh-next 服务里加 init: true，
+# entrypoint: ["/bin/sh", "/opt/mcp/start.sh"]，并挂载 /opt/mcp。
+# start.sh 内容：后台用 while 循环重启 MCP，最后 exec pdf2zh --gui。

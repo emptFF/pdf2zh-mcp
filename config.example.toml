@@ -1,0 +1,21 @@
+# 示例，不含真实密钥。服务选择行必须在所有 [段] 之前。
+deepseek = true
+
+[gui_settings]
+share = false
+auth_file = "/config/auth.txt"
+welcome_page = "null"
+enabled_services = "DeepSeek,OpenAICompatible,AliyunDashScope,SiliconFlowFree"
+disable_gui_sensitive_input = true
+disable_config_auto_save = true
+server_port = 7860
+ui_lang = "zh"
+
+[deepseek_detail]
+deepseek_model = "deepseek-chat"
+deepseek_api_key = "REPLACE_ME"
+
+[openaicompatible_detail]
+openai_compatible_model = "REPLACE_ME"
+openai_compatible_base_url = "https://example.com/v1"
+openai_compatible_api_key = "REPLACE_ME"

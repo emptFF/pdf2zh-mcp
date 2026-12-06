@@ -1,0 +1,6 @@
+.env
+*.toml
+!config.example.toml
+output/
+__pycache__/
+.venv/
