@@ -32,8 +32,15 @@ services:
     environment:
       - PDF2ZH_CONFIG_FILE=/config/config.toml
       - HF_ENDPOINT=https://hf-mirror.com
-      - MCP_BEARER_TOKEN=${MCP_BEARER_TOKEN}   # 放在 .env，不要提交
+      - MCP_BEARER_TOKEN=${MCP_BEARER_TOKEN}           # 放在 .env，不要提交
+      - MCP_PUBLIC_BASE_URL=${MCP_PUBLIC_BASE_URL:-}   # 例如 https://mcp.example.com
+      - MCP_MAX_CONCURRENT=${MCP_MAX_CONCURRENT:-1}
+      - MCP_OUTPUT_DIR=/app/pdf2zh_files
 
+# 首次部署前，先在容器内初始化独立虚拟环境（只需运行一次）：
+#   docker run --rm -v /docker-app/pdf-to-zh/mcp:/opt/mcp \
+#     awwaawwa/pdfmathtranslate-next /bin/sh /opt/mcp/scripts/setup_env.sh
+#
 # 备选：单容器。在 pdf2zh-next 服务里加 init: true，
 # entrypoint: ["/bin/sh", "/opt/mcp/start.sh"]，并挂载 /opt/mcp。
 # start.sh 内容：后台用 while 循环重启 MCP，最后 exec pdf2zh --gui。
