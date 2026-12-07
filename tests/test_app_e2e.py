@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import stat
@@ -174,6 +175,9 @@ openai_compatible_api_key = "sk-test-compat-secret"
         assert {"DeepSeek", "OpenAICompatible", "Google", "Bing", "SiliconFlowFree"}.issubset(
             svc_names
         )
+        assert svc_data["upload_endpoint"]["url"] == "/upload"
+        assert svc_data["upload_endpoint"]["method"] == "POST"
+        assert svc_data["upload_endpoint"]["multipart_field"] == "file"
         assert "sk-test-deepseek-secret" not in svc_resp.text
         assert "sk-test-compat-secret" not in svc_resp.text
 
@@ -294,6 +298,37 @@ openai_compatible_api_key = "sk-test-compat-secret"
         dl2 = await client.get(s2["files"]["mono"]["download_url"])
         assert dl2.status_code == 200
         assert b"--openaicompatible model=kimi-k3.1-pro" in dl2.content
+
+        # 9b. Submit via file_base64 directly over MCP
+        sub3_resp = await _mcp_rpc(
+            client,
+            token,
+            "tools/call",
+            {
+                "name": "submit_translation",
+                "arguments": {
+                    "service": "Google",
+                    "file_base64": base64.b64encode(FAKE_PDF).decode("ascii"),
+                    "lang_out": "zh-CN",
+                },
+            },
+            req_id=150,
+        )
+        task3_id = _extract_tool_json(_extract_jsonrpc(sub3_resp))["task_id"]
+        s3 = None
+        for idx in range(50):
+            p3 = await _mcp_rpc(
+                client,
+                token,
+                "tools/call",
+                {"name": "get_task", "arguments": {"task_id": task3_id}},
+                req_id=160 + idx,
+            )
+            s3 = _extract_tool_json(_extract_jsonrpc(p3))
+            if s3["status"] in ("completed", "failed"):
+                break
+            await asyncio.sleep(0.05)
+        assert s3 is not None and s3["status"] == "completed", s3
 
     # 10. Simulate container restart: new app instance using the same output_dir
     async with _asgi_client(settings) as client2:

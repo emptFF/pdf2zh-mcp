@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import logging
 from typing import Any
@@ -50,12 +52,15 @@ def create_app(settings: ServerSettings | None = None) -> Any:
             allowed_services=cfg.allowed_services,
         )
 
+    upload_url = f"{cfg.public_base_url}/upload" if cfg.public_base_url else "/upload"
+
     @mcp.tool(
         name="list_services",
         description=(
-            "List translation services currently available on the server. "
-            "Returns configured services (from server config/env) plus keyless services "
-            "such as Google, Bing, and SiliconFlowFree. Never exposes API keys."
+            "List translation services currently available on the server, plus the HTTP upload "
+            "endpoint details for submitting local PDF files. Returns configured services "
+            "(from server config/env) plus keyless services such as Google, Bing, and "
+            "SiliconFlowFree. Never exposes API keys."
         ),
     )
     def list_services() -> dict[str, Any]:
@@ -63,14 +68,27 @@ def create_app(settings: ServerSettings | None = None) -> Any:
         return {
             "services": [svc.to_dict() for svc in services],
             "count": len(services),
+            "upload_endpoint": {
+                "url": upload_url,
+                "method": "POST",
+                "auth": "Same 'Authorization: Bearer <token>' header used for /mcp",
+                "multipart_field": "file",
+                "raw_content_type": "application/pdf",
+                "response_field": "upload_id",
+            },
         }
 
     @mcp.tool(
         name="submit_translation",
         description=(
             "Submit an asynchronous PDF translation task and immediately return a task_id. "
-            "Provide either 'file_url' (http/https URL to a PDF) OR 'upload_id' "
-            "(obtained from POST /upload). Use 'list_services' first to pick a valid 'service'. "
+            "Provide exactly ONE of: "
+            "(1) 'file_url': http/https URL to a PDF; "
+            f"(2) 'upload_id': obtained from POST {upload_url} (same origin & Bearer token as /mcp, "
+            "using multipart/form-data field 'file' or raw application/pdf body); "
+            "(3) 'file_base64': base64-encoded PDF bytes (for small PDFs when HTTP upload is unavailable; "
+            "prefer file_url or POST /upload for large files). "
+            "Use 'list_services' first to pick a valid 'service'. "
             "Optionally pass 'model' to override the default model configured for that service. "
             "Poll 'get_task' with the returned task_id for progress and download URLs."
         ),
@@ -81,17 +99,33 @@ def create_app(settings: ServerSettings | None = None) -> Any:
         lang_in: str = "auto",
         file_url: str | None = None,
         upload_id: str | None = None,
+        file_base64: str | None = None,
         pages: str | None = None,
         model: str | None = None,
     ) -> dict[str, Any]:
+        provided_sources = sum(
+            1 for item in (file_url, upload_id, file_base64) if item is not None
+        )
+        if provided_sources != 1:
+            raise ValueError(
+                "Provide exactly one of 'file_url', 'upload_id', or 'file_base64'"
+            )
+
         available = _available_services()
         resolved_service = resolve_service(service, available)
 
         clean_url: str | None = None
+        effective_upload_id = upload_id
         if file_url is not None:
             clean_url = await validate_url_ssrf(
                 file_url, allow_private_ips=cfg.allow_private_ips
             )
+        elif file_base64 is not None:
+            try:
+                raw_bytes = base64.b64decode(file_base64, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError("Invalid base64 data in 'file_base64'") from exc
+            effective_upload_id, _ = task_manager.save_uploaded_pdf(raw_bytes)
 
         record = task_manager.submit_task(
             service=resolved_service,
@@ -100,7 +134,7 @@ def create_app(settings: ServerSettings | None = None) -> Any:
             pages=pages,
             model=model,
             file_url=clean_url,
-            upload_id=upload_id,
+            upload_id=effective_upload_id,
         )
         return record.to_public_dict(cfg.public_base_url)
 
