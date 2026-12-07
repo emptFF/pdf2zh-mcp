@@ -44,6 +44,9 @@ openai_compatible_api_key = "REPLACE_ME"
     by_name = {s.name: s for s in services}
     assert "DeepSeek" in by_name
     assert by_name["DeepSeek"].model == "deepseek-chat"
+    assert by_name["DeepSeek"].is_default is True
+    assert services[0].name == "DeepSeek"
+    assert resolve_service(None, services).name == "DeepSeek"
     assert "OpenAICompatible" not in by_name  # REPLACE_ME placeholder ignored
 
     serialized = str([s.to_dict() for s in services])

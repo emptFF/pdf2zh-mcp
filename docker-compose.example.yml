@@ -10,6 +10,7 @@ services:
       - /docker-app/pdf-to-zh/config/config.toml:/config/config.toml
       - /docker-app/pdf-to-zh/config/auth.txt:/config/auth.txt
       - /docker-app/pdf-to-zh/userconfig:/root/.config/pdf2zh
+      - /docker-app/pdf-to-zh/cache:/root/.cache
       - /docker-app/pdf-to-zh/output:/app/pdf2zh_files
     environment:
       - PDF2ZH_CONFIG_FILE=/config/config.toml
@@ -27,6 +28,7 @@ services:
     volumes:
       - /docker-app/pdf-to-zh/mcp:/opt/mcp
       - /docker-app/pdf-to-zh/userconfig:/root/.config/pdf2zh
+      - /docker-app/pdf-to-zh/cache:/root/.cache
       - /docker-app/pdf-to-zh/config/config.toml:/config/config.toml:ro
       - /docker-app/pdf-to-zh/output:/app/pdf2zh_files
     environment:

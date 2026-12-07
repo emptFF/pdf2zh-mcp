@@ -154,7 +154,7 @@ openai_compatible_api_key = "sk-test-compat-secret"
         wrong = await _mcp_rpc(client, "wrong-token", "tools/list")
         assert wrong.status_code == 401
 
-        # 3. Authenticated tools/list lists our 4 clean tools
+        # 3. Authenticated tools/list lists our 5 clean tools
         tools_resp = await _mcp_rpc(client, token, "tools/list")
         assert tools_resp.status_code == 200
         tools_data = _extract_jsonrpc(tools_resp)
@@ -164,6 +164,7 @@ openai_compatible_api_key = "sk-test-compat-secret"
             "create_upload_url",
             "submit_translation",
             "get_task",
+            "cancel_task",
         }
 
         # 4. list_services returns configured + keyless services with no secrets
@@ -180,6 +181,9 @@ openai_compatible_api_key = "sk-test-compat-secret"
         assert {"DeepSeek", "OpenAICompatible", "Google", "Bing", "SiliconFlowFree"}.issubset(
             svc_names
         )
+        assert svc_data["default_service"] == "DeepSeek"
+        assert svc_data["services"][0]["name"] == "DeepSeek"
+        assert svc_data["services"][0]["is_default"] is True
         assert svc_data["upload_endpoint"]["direct_url"] == "/upload"
         assert svc_data["upload_endpoint"]["method"] == "POST"
         assert svc_data["upload_endpoint"]["multipart_field"] == "file"
@@ -363,7 +367,7 @@ openai_compatible_api_key = "sk-test-compat-secret"
         )
         assert up_pre_again.status_code == 401
 
-        # Submit translation with the presigned upload_id
+        # Submit translation omitting 'service' -> uses configured default_service (DeepSeek)
         sub4_resp = await _mcp_rpc(
             client,
             token,
@@ -371,14 +375,15 @@ openai_compatible_api_key = "sk-test-compat-secret"
             {
                 "name": "submit_translation",
                 "arguments": {
-                    "service": "Google",
                     "upload_id": pre_data["upload_id"],
                     "lang_out": "zh-CN",
                 },
             },
             req_id=181,
         )
-        task4_id = _extract_tool_json(_extract_jsonrpc(sub4_resp))["task_id"]
+        task4_data = _extract_tool_json(_extract_jsonrpc(sub4_resp))
+        assert task4_data["service"] == "DeepSeek"
+        task4_id = task4_data["task_id"]
         s4 = None
         for idx in range(50):
             p4 = await _mcp_rpc(
@@ -410,3 +415,50 @@ openai_compatible_api_key = "sk-test-compat-secret"
         dl_after = await client2.get(mono_rel_url)
         assert dl_after.status_code == 200
         assert b"--deepseek" in dl_after.content
+
+
+async def test_cancel_running_task_frees_slot(tmp_path: Path):
+    slow_bin = tmp_path / "slow_pdf2zh.py"
+    slow_bin.write_text(
+        f"#!{sys.executable}\nimport time\nprint('Downloading assets...', flush=True)\ntime.sleep(30)\n",
+        encoding="utf-8",
+    )
+    slow_bin.chmod(slow_bin.stat().st_mode | stat.S_IEXEC)
+
+    settings = ServerSettings(
+        bearer_token="cancel-test-token",
+        host="127.0.0.1",
+        port=8000,
+        output_dir=tmp_path / "output",
+        config_file=tmp_path / "missing.toml",
+        default_user_config_file=tmp_path / "missing2.toml",
+        pdf2zh_bin=str(slow_bin),
+        max_concurrent=1,
+    )
+
+    async with _asgi_client(settings) as client:
+        sub = await _mcp_rpc(
+            client,
+            "cancel-test-token",
+            "tools/call",
+            {
+                "name": "submit_translation",
+                "arguments": {
+                    "file_base64": base64.b64encode(FAKE_PDF).decode("ascii"),
+                    "lang_out": "zh-CN",
+                },
+            },
+            req_id=1,
+        )
+        task_id = _extract_tool_json(_extract_jsonrpc(sub))["task_id"]
+        await asyncio.sleep(0.15)
+
+        cancel_resp = await _mcp_rpc(
+            client,
+            "cancel-test-token",
+            "tools/call",
+            {"name": "cancel_task", "arguments": {"task_id": task_id}},
+            req_id=2,
+        )
+        cancelled = _extract_tool_json(_extract_jsonrpc(cancel_resp))
+        assert cancelled["status"] == "cancelled"

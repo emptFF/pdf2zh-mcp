@@ -57,14 +57,17 @@ def create_app(settings: ServerSettings | None = None) -> Any:
     @mcp.tool(
         name="list_services",
         description=(
-            "List translation services currently available on the server, plus upload instructions "
-            "for submitting local PDF files. Returns configured services (from server config/env) "
-            "plus keyless services such as Google, Bing, and SiliconFlowFree. Never exposes API keys."
+            "List translation services currently available on the server, ordered with the server's "
+            "default configured service first, plus upload instructions for local PDF files. "
+            "If the user did not specify a translation service, prefer 'default_service' "
+            "(or omit 'service' in submit_translation). Never exposes API keys."
         ),
     )
     def list_services() -> dict[str, Any]:
         services = _available_services()
+        default_svc = next((svc.name for svc in services if svc.is_default), None)
         return {
+            "default_service": default_svc,
             "services": [svc.to_dict() for svc in services],
             "count": len(services),
             "upload_endpoint": {
@@ -112,13 +115,14 @@ def create_app(settings: ServerSettings | None = None) -> Any:
             f"single-use URL (no Bearer header needed), or via direct POST {upload_url}; "
             "(3) 'file_base64': base64-encoded PDF bytes (for small PDFs when HTTP upload is unavailable; "
             "prefer file_url or create_upload_url for large files). "
-            "Use 'list_services' first to pick a valid 'service'. "
+            "If the user did not explicitly specify a 'service', omit 'service' (or use "
+            "'default_service' from 'list_services') so the server's configured default engine is used. "
             "Optionally pass 'model' to override the default model configured for that service. "
             "Poll 'get_task' with the returned task_id for progress and download URLs."
         ),
     )
     async def submit_translation(
-        service: str,
+        service: str | None = None,
         lang_out: str = "zh-CN",
         lang_in: str = "auto",
         file_url: str | None = None,
@@ -165,14 +169,25 @@ def create_app(settings: ServerSettings | None = None) -> Any:
     @mcp.tool(
         name="get_task",
         description=(
-            "Get the status, progress, error message, and download URLs (mono and dual PDFs) "
-            "for a translation task created by 'submit_translation'."
+            "Get the status, progress, latest status message, error message, and download URLs "
+            "(mono and dual PDFs) for a translation task created by 'submit_translation'."
         ),
     )
     def get_task(task_id: str) -> dict[str, Any]:
         record = task_manager.get_task(task_id)
         if record is None:
             raise ValueError(f"Task not found: {task_id}")
+        return record.to_public_dict(cfg.public_base_url)
+
+    @mcp.tool(
+        name="cancel_task",
+        description=(
+            "Cancel a queued, downloading, or running translation task and immediately free "
+            "its concurrency slot."
+        ),
+    )
+    async def cancel_task(task_id: str) -> dict[str, Any]:
+        record = await task_manager.cancel_task(task_id)
         return record.to_public_dict(cfg.public_base_url)
 
     async def health_endpoint(request: Request) -> JSONResponse:

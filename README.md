@@ -14,10 +14,11 @@
 
 | 工具 | 参数 | 说明 |
 |---|---|---|
-| `list_services` | 无 | 返回当前可用翻译服务（服务端已配置的 `[xxx_detail]` 服务 + `Google`/`Bing`/`SiliconFlowFree`）以及文件上传说明，不暴露任何密钥 |
+| `list_services` | 无 | 返回当前可用翻译服务（默认配置与已配置服务排在最前，标出 `default_service` 和 `is_default`）以及文件上传说明，不暴露任何密钥 |
 | `create_upload_url` | 无 | 生成一次性、15 分钟过期的预签名上传链接（`POST /uploads/<token>`，无需 Bearer Token，适合经 Magpie 等 MCP 网关接入的场景） |
-| `submit_translation` | `service`, `lang_out` (默认 `zh-CN`), `lang_in` (默认 `auto`), `file_url` / `upload_id` / `file_base64`（三选一）, `pages` (可选), `model` (可选) | 立即返回 `task_id`，后台排队执行翻译；传入 `model` 可临时覆盖该供应商的默认模型 |
-| `get_task` | `task_id` | 返回任务状态（`queued`/`downloading`/`running`/`completed`/`failed`）、进度、错误信息以及 `mono`/`dual` PDF 下载链接 |
+| `submit_translation` | `service` (可选，默认使用服务端默认配置), `lang_out` (默认 `zh-CN`), `lang_in` (默认 `auto`), `file_url` / `upload_id` / `file_base64`（三选一）, `pages` (可选), `model` (可选) | 立即返回 `task_id`，后台排队执行翻译；传入 `model` 可临时覆盖该供应商的默认模型 |
+| `get_task` | `task_id` | 返回任务状态（`queued`/`downloading`/`running`/`completed`/`failed`/`cancelled`）、进度、最新日志行、错误信息以及 `mono`/`dual` PDF 下载链接 |
+| `cancel_task` | `task_id` | 取消排队中或运行中的任务并立即释放并发槽位 |
 
 ## HTTP 端点
 

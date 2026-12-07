@@ -166,6 +166,9 @@ class TaskManager:
         self._tasks: dict[str, TaskRecord] = {}
         self._token_index: dict[str, str] = {}
         self._pending_uploads: dict[str, tuple[str, float]] = {}
+        self._task_jobs: dict[str, asyncio.Task[Any]] = {}
+        self._task_procs: dict[str, asyncio.subprocess.Process] = {}
+        self._cancelled_tasks: set[str] = set()
         self._background_jobs: set[asyncio.Task[Any]] = set()
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -384,8 +387,14 @@ class TaskManager:
             self._run_task(record, file_url=file_url, upload_id=clean_upload_id),
             name=f"pdf2zh-task-{task_id}",
         )
+        self._task_jobs[task_id] = job
         self._background_jobs.add(job)
-        job.add_done_callback(self._background_jobs.discard)
+
+        def _cleanup_job(done_task: asyncio.Task[Any]) -> None:
+            self._background_jobs.discard(done_task)
+            self._task_jobs.pop(task_id, None)
+
+        job.add_done_callback(_cleanup_job)
         logger.info(
             "Submitted task_id=%s service=%s model=%s lang_in=%s lang_out=%s pages=%s",
             task_id,
@@ -395,6 +404,43 @@ class TaskManager:
             clean_lang_out,
             clean_pages,
         )
+        return record
+
+    async def cancel_task(self, task_id: str) -> TaskRecord:
+        """Cancel a queued, downloading, or running task and release its worker slot."""
+        record = self.get_task(task_id)
+        if record is None:
+            raise ValueError(f"Task not found: {task_id}")
+        if record.status in ("completed", "failed", "cancelled"):
+            return record
+
+        self._cancelled_tasks.add(record.task_id)
+        proc = self._task_procs.get(record.task_id)
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.terminate()
+            except ProcessLookupError:
+                pass
+
+        job = self._task_jobs.get(record.task_id)
+        if job is not None and not job.done():
+            job.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(job), timeout=5.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+
+        record.status = "cancelled"
+        record.error = "Cancelled by user"
+        record.progress_message = "Cancelled"
+        if record.finished_at is None:
+            record.finished_at = _utc_now_iso()
+        self._persist(record)
+        logger.info("Cancelled task_id=%s", record.task_id)
         return record
 
     def _build_cli_command(self, task: TaskRecord, input_pdf: Path, task_dir: Path) -> list[str]:
@@ -420,7 +466,8 @@ class TaskManager:
 
     def _subprocess_env(self) -> dict[str, str]:
         env = dict(os.environ)
-        # Ensure subprocess runs in CLI mode and does not inherit MCP server secrets
+        # Ensure subprocess runs in unbuffered CLI mode and does not inherit MCP server secrets
+        env["PYTHONUNBUFFERED"] = "1"
         env.pop("PDF2ZH_GUI", None)
         env.pop("GRADIO_MCP_SERVER", None)
         env.pop("MCP_BEARER_TOKEN", None)
@@ -500,10 +547,13 @@ class TaskManager:
                     stderr=asyncio.subprocess.STDOUT,
                     env=self._subprocess_env(),
                 )
+                self._task_procs[task.task_id] = proc
 
                 tail_lines: list[str] = []
+                last_persist_at = time.monotonic()
 
                 async def _consume_output() -> None:
+                    nonlocal last_persist_at
                     assert proc.stdout is not None
                     buffer = ""
                     while True:
@@ -520,15 +570,24 @@ class TaskManager:
                             tail_lines.append(clean_line)
                             if len(tail_lines) > 20:
                                 tail_lines.pop(0)
+                            logger.info("Task %s output: %s", task.task_id, clean_line)
                             match = _PERCENT_RE.search(clean_line)
+                            now = time.monotonic()
                             if match:
                                 pct = min(99, max(10, int(match.group(1))))
-                                if pct != task.progress:
+                                if pct != task.progress or clean_line != task.progress_message:
                                     task.progress = pct
                                     task.progress_message = clean_line
                                     self._persist(task)
+                                    last_persist_at = now
+                            elif clean_line != task.progress_message and (now - last_persist_at) >= 2.0:
+                                task.progress_message = clean_line
+                                self._persist(task)
+                                last_persist_at = now
                     if buffer.strip():
-                        tail_lines.append(_sanitize_line(buffer))
+                        clean_tail = _sanitize_line(buffer)
+                        tail_lines.append(clean_tail)
+                        logger.info("Task %s output: %s", task.task_id, clean_tail)
 
                 try:
                     await asyncio.wait_for(
@@ -541,6 +600,8 @@ class TaskManager:
                     raise TimeoutError(
                         f"Translation timed out after {self.settings.task_timeout_seconds} seconds"
                     )
+                finally:
+                    self._task_procs.pop(task.task_id, None)
 
                 if proc.returncode != 0:
                     detail = tail_lines[-1] if tail_lines else f"exit code {proc.returncode}"
@@ -565,8 +626,19 @@ class TaskManager:
                 )
 
             except asyncio.CancelledError:
-                task.status = "failed"
-                task.error = "Task cancelled during server shutdown"
+                proc = self._task_procs.pop(task.task_id, None)
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                        await proc.wait()
+                    except ProcessLookupError:
+                        pass
+                if task.task_id in self._cancelled_tasks:
+                    task.status = "cancelled"
+                    task.error = "Cancelled by user"
+                else:
+                    task.status = "failed"
+                    task.error = "Task cancelled during server shutdown"
                 task.progress_message = "Cancelled"
                 task.finished_at = _utc_now_iso()
                 self._persist(task)

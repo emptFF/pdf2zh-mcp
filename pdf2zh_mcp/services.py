@@ -185,6 +185,7 @@ class AvailableService:
     requires_config: bool
     model: str | None = None
     model_cli_flag: str | None = None
+    is_default: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -192,6 +193,7 @@ class AvailableService:
             "cli_flag": self.cli_flag,
             "requires_config": self.requires_config,
             "supports_model_override": self.model_cli_flag is not None,
+            "is_default": self.is_default,
         }
         if self.model:
             data["model"] = self.model
@@ -259,19 +261,28 @@ def _section_is_configured(spec: ServiceSpec, section: dict[str, Any] | None) ->
     return False
 
 
+def _detect_default_flag(config: dict[str, Any]) -> str | None:
+    """Detect the default translation engine flag from top-level '<flag> = true' in TOML."""
+    for spec in KNOWN_SERVICES:
+        if config.get(spec.cli_flag) is True:
+            return spec.cli_flag
+    return None
+
+
 def discover_available_services(
     config_file: Path | None = None,
     default_user_config_file: Path | None = None,
     allowed_services: tuple[str, ...] | None = None,
 ) -> list[AvailableService]:
-    """Return available translation services without exposing any secrets."""
+    """Return available translation services sorted with default and configured ones first."""
     config = _merged_config(config_file, default_user_config_file)
+    explicit_default_flag = _detect_default_flag(config)
 
     allowed_keys: set[str] | None = None
     if allowed_services is not None:
         allowed_keys = {item.strip().lower() for item in allowed_services if item.strip()}
 
-    available: list[AvailableService] = []
+    raw_available: list[AvailableService] = []
     for spec in KNOWN_SERVICES:
         if allowed_keys is not None:
             if spec.name.lower() not in allowed_keys and spec.cli_flag.lower() not in allowed_keys:
@@ -291,7 +302,7 @@ def discover_available_services(
             if _is_non_placeholder(raw_model):
                 model_name = str(raw_model).strip()
 
-        available.append(
+        raw_available.append(
             AvailableService(
                 name=spec.name,
                 cli_flag=spec.cli_flag,
@@ -302,21 +313,52 @@ def discover_available_services(
                     if spec.model_field
                     else None
                 ),
+                is_default=(spec.cli_flag == explicit_default_flag),
             )
         )
 
-    return available
+    # If no explicit default matched an available service, prefer first configured service,
+    # otherwise fall back to SiliconFlowFree (pdf2zh-next built-in default) or first item.
+    if raw_available and not any(s.is_default for s in raw_available):
+        fallback_flag: str | None = None
+        configured = [s for s in raw_available if s.requires_config]
+        if configured:
+            fallback_flag = configured[0].cli_flag
+        elif any(s.cli_flag == "siliconflowfree" for s in raw_available):
+            fallback_flag = "siliconflowfree"
+        else:
+            fallback_flag = raw_available[0].cli_flag
+
+        raw_available = [
+            AvailableService(
+                name=s.name,
+                cli_flag=s.cli_flag,
+                requires_config=s.requires_config,
+                model=s.model,
+                model_cli_flag=s.model_cli_flag,
+                is_default=(s.cli_flag == fallback_flag),
+            )
+            for s in raw_available
+        ]
+
+    # Sort: default first, then configured services, then keyless services
+    raw_available.sort(key=lambda s: (not s.is_default, not s.requires_config))
+    return raw_available
 
 
 def resolve_service(
-    service_name: str,
+    service_name: str | None,
     available_services: list[AvailableService],
 ) -> AvailableService:
-    """Resolve user-supplied service name against the available whitelist."""
-    cleaned = service_name.strip().lower()
-    if not cleaned:
-        raise ValueError("service must not be empty")
+    """Resolve user-supplied service name (or default if omitted) against available whitelist."""
+    if not available_services:
+        raise ValueError("No translation services are currently available")
 
+    if service_name is None or not service_name.strip():
+        default_svc = next((s for s in available_services if s.is_default), available_services[0])
+        return default_svc
+
+    cleaned = service_name.strip().lower()
     for svc in available_services:
         if svc.name.lower() == cleaned or svc.cli_flag.lower() == cleaned:
             return svc
