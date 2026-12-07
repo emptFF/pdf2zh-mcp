@@ -34,10 +34,14 @@ assert len(service_flags) == 1, f"Expected 1 service flag, got {{args}}"
 input_pdf = Path(args[-1])
 assert input_pdf.is_file(), f"Missing input PDF: {{input_pdf}}"
 
+model_override = ""
+if "--openai-compatible-model" in args:
+    model_override = args[args.index("--openai-compatible-model") + 1]
+
 print("Translating 30%", flush=True)
 print("Typesetting 80%", flush=True)
 
-marker = f"%PDF-1.4\\n% translated by {{service_flags[0]}}\\n%%EOF\\n".encode()
+marker = f"%PDF-1.4\\n% translated by {{service_flags[0]}} model={{model_override}}\\n%%EOF\\n".encode()
 (out_dir / "input-mono.pdf").write_bytes(marker)
 (out_dir / "input-dual.pdf").write_bytes(marker)
 """
@@ -264,6 +268,7 @@ openai_compatible_api_key = "sk-test-compat-secret"
                 "name": "submit_translation",
                 "arguments": {
                     "service": "OpenAICompatible",
+                    "model": "kimi-k3.1-pro",
                     "upload_id": up2.json()["upload_id"],
                     "lang_out": "zh-CN",
                 },
@@ -285,9 +290,10 @@ openai_compatible_api_key = "sk-test-compat-secret"
                 break
             await asyncio.sleep(0.05)
         assert s2 is not None and s2["status"] == "completed", s2
+        assert s2["model"] == "kimi-k3.1-pro"
         dl2 = await client.get(s2["files"]["mono"]["download_url"])
         assert dl2.status_code == 200
-        assert b"--openaicompatible" in dl2.content
+        assert b"--openaicompatible model=kimi-k3.1-pro" in dl2.content
 
     # 10. Simulate container restart: new app instance using the same output_dir
     async with _asgi_client(settings) as client2:

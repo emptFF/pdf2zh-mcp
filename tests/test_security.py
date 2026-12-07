@@ -8,6 +8,7 @@ from pdf2zh_mcp.security import (
     SecurityError,
     validate_id,
     validate_language_code,
+    validate_model_name,
     validate_pages,
     validate_safe_filename,
     validate_url_ssrf,
@@ -35,6 +36,18 @@ def test_validate_pages():
     for bad in ("1;echo", "abc", "1--3", ",1", "1,", "1-2-3"):
         with pytest.raises(ValueError):
             validate_pages(bad)
+
+
+def test_validate_model_name():
+    assert validate_model_name(None) is None
+    assert validate_model_name("  ") is None
+    assert validate_model_name("deepseek-v4.1-flash") == "deepseek-v4.1-flash"
+    assert validate_model_name("Qwen/Qwen2.5-7B-Instruct") == "Qwen/Qwen2.5-7B-Instruct"
+    assert validate_model_name("llama3:8b") == "llama3:8b"
+
+    for bad in ("--evil-flag", "model; rm -rf /", "has space", "$(whoami)"):
+        with pytest.raises(ValueError):
+            validate_model_name(bad)
 
 
 def test_validate_id_and_filename():

@@ -15,7 +15,7 @@
 | 工具 | 参数 | 说明 |
 |---|---|---|
 | `list_services` | 无 | 返回当前可用翻译服务（服务端已配置的 `[xxx_detail]` 服务 + `Google`/`Bing`/`SiliconFlowFree`），不暴露任何密钥 |
-| `submit_translation` | `service`, `lang_out` (默认 `zh-CN`), `lang_in` (默认 `auto`), `file_url` 或 `upload_id`, `pages` (可选) | 立即返回 `task_id`，后台排队执行翻译 |
+| `submit_translation` | `service`, `lang_out` (默认 `zh-CN`), `lang_in` (默认 `auto`), `file_url` 或 `upload_id`, `pages` (可选), `model` (可选) | 立即返回 `task_id`，后台排队执行翻译；传入 `model` 可临时覆盖该供应商的默认模型 |
 | `get_task` | `task_id` | 返回任务状态（`queued`/`downloading`/`running`/`completed`/`failed`）、进度、错误信息以及 `mono`/`dual` PDF 下载链接 |
 
 ## HTTP 端点

@@ -20,6 +20,7 @@ from pdf2zh_mcp.security import (
     download_pdf_from_url,
     validate_id,
     validate_language_code,
+    validate_model_name,
     validate_pages,
     validate_safe_filename,
 )
@@ -72,6 +73,8 @@ class TaskRecord:
     service_flag: str
     lang_in: str
     lang_out: str
+    model: str | None = None
+    model_cli_flag: str | None = None
     pages: str | None = None
     source_type: str = "url"  # "url" | "upload"
     progress: int = 0
@@ -107,6 +110,8 @@ class TaskRecord:
             service_flag=str(data.get("service_flag", str(data["service"]).lower())),
             lang_in=str(data.get("lang_in", "auto")),
             lang_out=str(data.get("lang_out", "zh-CN")),
+            model=data.get("model"),
+            model_cli_flag=data.get("model_cli_flag"),
             pages=data.get("pages"),
             source_type=str(data.get("source_type", "url")),
             progress=int(data.get("progress", 0)),
@@ -131,6 +136,7 @@ class TaskRecord:
             "progress": self.progress,
             "progress_message": self.progress_message,
             "service": self.service,
+            "model": self.model,
             "lang_in": self.lang_in,
             "lang_out": self.lang_out,
             "pages": self.pages,
@@ -287,6 +293,7 @@ class TaskManager:
         lang_in: str,
         lang_out: str,
         pages: str | None,
+        model: str | None = None,
         file_url: str | None = None,
         upload_id: str | None = None,
     ) -> TaskRecord:
@@ -294,6 +301,17 @@ class TaskManager:
         clean_lang_in = validate_language_code(lang_in, "lang_in")
         clean_lang_out = validate_language_code(lang_out, "lang_out")
         clean_pages = validate_pages(pages)
+        clean_model = validate_model_name(model)
+
+        model_cli_flag: str | None = None
+        effective_model: str | None = service.model
+        if clean_model is not None:
+            if not service.model_cli_flag:
+                raise ValueError(
+                    f"Service {service.name!r} does not support overriding 'model'"
+                )
+            model_cli_flag = service.model_cli_flag
+            effective_model = clean_model
 
         if bool(file_url) == bool(upload_id):
             raise ValueError("Provide exactly one of 'file_url' or 'upload_id'")
@@ -315,6 +333,8 @@ class TaskManager:
             service_flag=service.cli_flag,
             lang_in=clean_lang_in,
             lang_out=clean_lang_out,
+            model=effective_model,
+            model_cli_flag=model_cli_flag,
             pages=clean_pages,
             source_type="upload" if clean_upload_id else "url",
             progress=0,
@@ -331,9 +351,10 @@ class TaskManager:
         self._background_jobs.add(job)
         job.add_done_callback(self._background_jobs.discard)
         logger.info(
-            "Submitted task_id=%s service=%s lang_in=%s lang_out=%s pages=%s",
+            "Submitted task_id=%s service=%s model=%s lang_in=%s lang_out=%s pages=%s",
             task_id,
             service.name,
+            effective_model,
             clean_lang_in,
             clean_lang_out,
             clean_pages,
@@ -350,6 +371,8 @@ class TaskManager:
             "--output",
             str(task_dir),
         ]
+        if task.model_cli_flag and task.model:
+            cmd.extend([task.model_cli_flag, task.model])
         if task.lang_in and task.lang_in.lower() != "auto":
             cmd.extend(["--lang-in", task.lang_in])
         if task.pages:

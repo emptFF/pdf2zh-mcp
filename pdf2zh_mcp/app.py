@@ -69,8 +69,9 @@ def create_app(settings: ServerSettings | None = None) -> Any:
         name="submit_translation",
         description=(
             "Submit an asynchronous PDF translation task and immediately return a task_id. "
-            "Provide either 'file_url' (public http/https URL to a PDF) OR 'upload_id' "
+            "Provide either 'file_url' (http/https URL to a PDF) OR 'upload_id' "
             "(obtained from POST /upload). Use 'list_services' first to pick a valid 'service'. "
+            "Optionally pass 'model' to override the default model configured for that service. "
             "Poll 'get_task' with the returned task_id for progress and download URLs."
         ),
     )
@@ -81,6 +82,7 @@ def create_app(settings: ServerSettings | None = None) -> Any:
         file_url: str | None = None,
         upload_id: str | None = None,
         pages: str | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         available = _available_services()
         resolved_service = resolve_service(service, available)
@@ -96,6 +98,7 @@ def create_app(settings: ServerSettings | None = None) -> Any:
             lang_in=lang_in,
             lang_out=lang_out,
             pages=pages,
+            model=model,
             file_url=clean_url,
             upload_id=upload_id,
         )

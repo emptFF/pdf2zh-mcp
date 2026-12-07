@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 _LANG_RE = re.compile(r"^[A-Za-z0-9_-]{2,20}$")
 _PAGES_TOKEN_RE = re.compile(r"^([0-9]+-[0-9]+|[0-9]+-|-[0-9]+|[0-9]+)$")
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$")
 _ID_RE = re.compile(r"^[a-f0-9-]{8,64}$")
 _SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,200}\.pdf$")
 _PDF_MAGIC = b"%PDF-"
@@ -51,6 +52,19 @@ def validate_pages(value: str | None) -> str | None:
             raise ValueError(
                 f"Invalid pages specification {value!r}. Only digits, commas, and hyphens are allowed (e.g. '1-3,5')."
             )
+    return cleaned
+
+
+def validate_model_name(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if not _MODEL_RE.match(cleaned):
+        raise ValueError(
+            f"Invalid model name {value!r}. Expected alphanumeric model ID (e.g. 'deepseek-chat', 'Qwen/Qwen2.5-7B-Instruct')."
+        )
     return cleaned
 
 

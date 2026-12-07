@@ -184,12 +184,14 @@ class AvailableService:
     cli_flag: str
     requires_config: bool
     model: str | None = None
+    model_cli_flag: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "name": self.name,
             "cli_flag": self.cli_flag,
             "requires_config": self.requires_config,
+            "supports_model_override": self.model_cli_flag is not None,
         }
         if self.model:
             data["model"] = self.model
@@ -295,6 +297,11 @@ def discover_available_services(
                 cli_flag=spec.cli_flag,
                 requires_config=not spec.keyless,
                 model=model_name,
+                model_cli_flag=(
+                    f"--{spec.model_field.replace('_', '-')}"
+                    if spec.model_field
+                    else None
+                ),
             )
         )
 
