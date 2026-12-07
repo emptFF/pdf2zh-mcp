@@ -57,10 +57,9 @@ def create_app(settings: ServerSettings | None = None) -> Any:
     @mcp.tool(
         name="list_services",
         description=(
-            "List translation services currently available on the server, plus the HTTP upload "
-            "endpoint details for submitting local PDF files. Returns configured services "
-            "(from server config/env) plus keyless services such as Google, Bing, and "
-            "SiliconFlowFree. Never exposes API keys."
+            "List translation services currently available on the server, plus upload instructions "
+            "for submitting local PDF files. Returns configured services (from server config/env) "
+            "plus keyless services such as Google, Bing, and SiliconFlowFree. Never exposes API keys."
         ),
     )
     def list_services() -> dict[str, Any]:
@@ -69,13 +68,38 @@ def create_app(settings: ServerSettings | None = None) -> Any:
             "services": [svc.to_dict() for svc in services],
             "count": len(services),
             "upload_endpoint": {
-                "url": upload_url,
+                "recommended": "Call the 'create_upload_url' MCP tool to get a single-use, no-auth upload URL (works behind MCP gateways such as Magpie).",
+                "direct_url": upload_url,
                 "method": "POST",
-                "auth": "Same 'Authorization: Bearer <token>' header used for /mcp",
+                "direct_auth": "Direct POST /upload requires the server's own MCP_BEARER_TOKEN (not a gateway token); use 'create_upload_url' if connecting via a gateway.",
                 "multipart_field": "file",
                 "raw_content_type": "application/pdf",
                 "response_field": "upload_id",
             },
+        }
+
+    @mcp.tool(
+        name="create_upload_url",
+        description=(
+            "Create a single-use, short-lived (15 min) presigned HTTP upload URL for uploading a "
+            "local PDF file WITHOUT needing a Bearer token (recommended when connecting through an "
+            "MCP gateway like Magpie). Upload the PDF via HTTP POST to the returned 'upload_url' "
+            "using multipart/form-data field 'file' (or raw application/pdf body), then pass the "
+            "returned 'upload_id' to 'submit_translation'."
+        ),
+    )
+    def create_upload_url() -> dict[str, Any]:
+        upload_id, upload_token, ttl_seconds = task_manager.create_presigned_upload()
+        rel_path = f"/uploads/{upload_token}"
+        full_url = f"{cfg.public_base_url}{rel_path}" if cfg.public_base_url else rel_path
+        return {
+            "upload_id": upload_id,
+            "upload_url": full_url,
+            "method": "POST",
+            "auth_required": False,
+            "multipart_field": "file",
+            "raw_content_type": "application/pdf",
+            "expires_in_seconds": ttl_seconds,
         }
 
     @mcp.tool(
@@ -84,10 +108,10 @@ def create_app(settings: ServerSettings | None = None) -> Any:
             "Submit an asynchronous PDF translation task and immediately return a task_id. "
             "Provide exactly ONE of: "
             "(1) 'file_url': http/https URL to a PDF; "
-            f"(2) 'upload_id': obtained from POST {upload_url} (same origin & Bearer token as /mcp, "
-            "using multipart/form-data field 'file' or raw application/pdf body); "
+            "(2) 'upload_id': obtained by calling 'create_upload_url' and POSTing the PDF to that "
+            f"single-use URL (no Bearer header needed), or via direct POST {upload_url}; "
             "(3) 'file_base64': base64-encoded PDF bytes (for small PDFs when HTTP upload is unavailable; "
-            "prefer file_url or POST /upload for large files). "
+            "prefer file_url or create_upload_url for large files). "
             "Use 'list_services' first to pick a valid 'service'. "
             "Optionally pass 'model' to override the default model configured for that service. "
             "Poll 'get_task' with the returned task_id for progress and download URLs."
@@ -154,23 +178,22 @@ def create_app(settings: ServerSettings | None = None) -> Any:
     async def health_endpoint(request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
 
-    async def upload_endpoint(request: Request) -> JSONResponse:
+    async def _read_uploaded_pdf(request: Request) -> tuple[bytes, str]:
         content_type = request.headers.get("content-type", "").lower()
-        try:
-            if "multipart/form-data" in content_type:
-                form = await request.form()
-                uploaded = form.get("file")
-                if uploaded is None or not hasattr(uploaded, "read"):
-                    return JSONResponse(
-                        {"error": "Missing multipart form field 'file'"},
-                        status_code=400,
-                    )
-                data = await uploaded.read()
-                filename = getattr(uploaded, "filename", None) or "upload.pdf"
-            else:
-                data = await request.body()
-                filename = "upload.pdf"
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            uploaded = form.get("file")
+            if uploaded is None or not hasattr(uploaded, "read"):
+                raise ValueError("Missing multipart form field 'file'")
+            data = await uploaded.read()
+            filename = getattr(uploaded, "filename", None) or "upload.pdf"
+            return data, filename
+        data = await request.body()
+        return data, "upload.pdf"
 
+    async def upload_endpoint(request: Request) -> JSONResponse:
+        try:
+            data, filename = await _read_uploaded_pdf(request)
             upload_id, size_bytes = task_manager.save_uploaded_pdf(data)
             return JSONResponse(
                 {
@@ -180,6 +203,27 @@ def create_app(settings: ServerSettings | None = None) -> Any:
                 },
                 status_code=201,
             )
+        except ValueError as exc:
+            status_code = 413 if "exceeds maximum" in str(exc) else 400
+            return JSONResponse({"error": str(exc)}, status_code=status_code)
+
+    async def presigned_upload_endpoint(request: Request) -> JSONResponse:
+        upload_token = request.path_params.get("upload_token", "")
+        try:
+            data, filename = await _read_uploaded_pdf(request)
+            upload_id, size_bytes = task_manager.consume_presigned_upload(
+                upload_token, data
+            )
+            return JSONResponse(
+                {
+                    "upload_id": upload_id,
+                    "filename": filename,
+                    "size_bytes": size_bytes,
+                },
+                status_code=201,
+            )
+        except PermissionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=401)
         except ValueError as exc:
             status_code = 413 if "exceeds maximum" in str(exc) else 400
             return JSONResponse({"error": str(exc)}, status_code=status_code)
@@ -216,6 +260,7 @@ def create_app(settings: ServerSettings | None = None) -> Any:
         routes=[
             Route("/health", health_endpoint, methods=["GET"]),
             Route("/upload", upload_endpoint, methods=["POST"]),
+            Route("/uploads/{upload_token:str}", presigned_upload_endpoint, methods=["POST"]),
             Route("/downloads/{token:str}/{filename:str}", download_endpoint, methods=["GET"]),
             Mount("/", app=mcp_http_app),
         ],

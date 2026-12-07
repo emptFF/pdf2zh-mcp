@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import shutil
+import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -164,6 +165,7 @@ class TaskManager:
         self._semaphore = asyncio.Semaphore(settings.max_concurrent)
         self._tasks: dict[str, TaskRecord] = {}
         self._token_index: dict[str, str] = {}
+        self._pending_uploads: dict[str, tuple[str, float]] = {}
         self._background_jobs: set[asyncio.Task[Any]] = set()
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -267,7 +269,9 @@ class TaskManager:
 
         return file_path
 
-    def save_uploaded_pdf(self, data: bytes) -> tuple[str, int]:
+    def save_uploaded_pdf(
+        self, data: bytes, upload_id: str | None = None
+    ) -> tuple[str, int]:
         """Validate and persist an uploaded PDF, returning (upload_id, size_bytes)."""
         if not data:
             raise ValueError("Uploaded file is empty")
@@ -277,14 +281,46 @@ class TaskManager:
         if not data.startswith(b"%PDF-"):
             raise ValueError("Uploaded file is not a valid PDF (missing %PDF- header)")
 
-        upload_id = uuid.uuid4().hex
+        effective_id = upload_id or uuid.uuid4().hex
         self.uploads_dir.mkdir(parents=True, exist_ok=True)
-        dest = self.uploads_dir / f"{upload_id}.pdf"
+        dest = self.uploads_dir / f"{effective_id}.pdf"
         tmp = dest.with_suffix(".pdf.part")
         tmp.write_bytes(data)
         os.replace(tmp, dest)
-        logger.info("Saved uploaded PDF upload_id=%s (%d bytes)", upload_id, len(data))
-        return upload_id, len(data)
+        logger.info("Saved uploaded PDF upload_id=%s (%d bytes)", effective_id, len(data))
+        return effective_id, len(data)
+
+    def create_presigned_upload(self, ttl_seconds: int = 900) -> tuple[str, str, int]:
+        """Create a single-use, short-lived upload token for gateway-friendly uploads."""
+        now = time.monotonic()
+        expired = [k for k, (_, exp) in self._pending_uploads.items() if exp <= now]
+        for key in expired:
+            self._pending_uploads.pop(key, None)
+
+        upload_id = uuid.uuid4().hex
+        upload_token = secrets.token_urlsafe(32)
+        self._pending_uploads[upload_token] = (upload_id, now + ttl_seconds)
+        logger.info(
+            "Issued presigned upload token for upload_id=%s (ttl=%ds)",
+            upload_id,
+            ttl_seconds,
+        )
+        return upload_id, upload_token, ttl_seconds
+
+    def consume_presigned_upload(self, upload_token: str, data: bytes) -> tuple[str, int]:
+        """Validate a single-use upload token and persist the uploaded PDF."""
+        entry = self._pending_uploads.get(upload_token)
+        if entry is None:
+            raise PermissionError("Invalid or already used upload token")
+
+        upload_id, expires_at = entry
+        if time.monotonic() > expires_at:
+            self._pending_uploads.pop(upload_token, None)
+            raise PermissionError("Upload token has expired")
+
+        saved_id, size_bytes = self.save_uploaded_pdf(data, upload_id=upload_id)
+        self._pending_uploads.pop(upload_token, None)
+        return saved_id, size_bytes
 
     def submit_task(
         self,

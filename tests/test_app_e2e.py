@@ -154,12 +154,17 @@ openai_compatible_api_key = "sk-test-compat-secret"
         wrong = await _mcp_rpc(client, "wrong-token", "tools/list")
         assert wrong.status_code == 401
 
-        # 3. Authenticated tools/list lists our 3 clean tools
+        # 3. Authenticated tools/list lists our 4 clean tools
         tools_resp = await _mcp_rpc(client, token, "tools/list")
         assert tools_resp.status_code == 200
         tools_data = _extract_jsonrpc(tools_resp)
         tool_names = {t["name"] for t in tools_data["result"]["tools"]}
-        assert tool_names == {"list_services", "submit_translation", "get_task"}
+        assert tool_names == {
+            "list_services",
+            "create_upload_url",
+            "submit_translation",
+            "get_task",
+        }
 
         # 4. list_services returns configured + keyless services with no secrets
         svc_resp = await _mcp_rpc(
@@ -175,7 +180,7 @@ openai_compatible_api_key = "sk-test-compat-secret"
         assert {"DeepSeek", "OpenAICompatible", "Google", "Bing", "SiliconFlowFree"}.issubset(
             svc_names
         )
-        assert svc_data["upload_endpoint"]["url"] == "/upload"
+        assert svc_data["upload_endpoint"]["direct_url"] == "/upload"
         assert svc_data["upload_endpoint"]["method"] == "POST"
         assert svc_data["upload_endpoint"]["multipart_field"] == "file"
         assert "sk-test-deepseek-secret" not in svc_resp.text
@@ -329,6 +334,65 @@ openai_compatible_api_key = "sk-test-compat-secret"
                 break
             await asyncio.sleep(0.05)
         assert s3 is not None and s3["status"] == "completed", s3
+
+        # 9c. Gateway-friendly presigned upload URL (no Bearer header required, single-use)
+        pre_resp = await _mcp_rpc(
+            client,
+            token,
+            "tools/call",
+            {"name": "create_upload_url", "arguments": {}},
+            req_id=180,
+        )
+        pre_data = _extract_tool_json(_extract_jsonrpc(pre_resp))
+        assert pre_data["auth_required"] is False
+        pre_url = pre_data["upload_url"]
+        assert pre_url.startswith("/uploads/")
+
+        # Upload without Authorization header succeeds
+        up_pre = await client.post(
+            pre_url,
+            files={"file": ("gateway.pdf", FAKE_PDF, "application/pdf")},
+        )
+        assert up_pre.status_code == 201
+        assert up_pre.json()["upload_id"] == pre_data["upload_id"]
+
+        # Reusing the same presigned URL fails (single-use)
+        up_pre_again = await client.post(
+            pre_url,
+            files={"file": ("gateway.pdf", FAKE_PDF, "application/pdf")},
+        )
+        assert up_pre_again.status_code == 401
+
+        # Submit translation with the presigned upload_id
+        sub4_resp = await _mcp_rpc(
+            client,
+            token,
+            "tools/call",
+            {
+                "name": "submit_translation",
+                "arguments": {
+                    "service": "Google",
+                    "upload_id": pre_data["upload_id"],
+                    "lang_out": "zh-CN",
+                },
+            },
+            req_id=181,
+        )
+        task4_id = _extract_tool_json(_extract_jsonrpc(sub4_resp))["task_id"]
+        s4 = None
+        for idx in range(50):
+            p4 = await _mcp_rpc(
+                client,
+                token,
+                "tools/call",
+                {"name": "get_task", "arguments": {"task_id": task4_id}},
+                req_id=182 + idx,
+            )
+            s4 = _extract_tool_json(_extract_jsonrpc(p4))
+            if s4["status"] in ("completed", "failed"):
+                break
+            await asyncio.sleep(0.05)
+        assert s4 is not None and s4["status"] == "completed", s4
 
     # 10. Simulate container restart: new app instance using the same output_dir
     async with _asgi_client(settings) as client2:

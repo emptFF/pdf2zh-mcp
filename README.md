@@ -14,14 +14,16 @@
 
 | 工具 | 参数 | 说明 |
 |---|---|---|
-| `list_services` | 无 | 返回当前可用翻译服务（服务端已配置的 `[xxx_detail]` 服务 + `Google`/`Bing`/`SiliconFlowFree`）以及文件上传端点说明，不暴露任何密钥 |
+| `list_services` | 无 | 返回当前可用翻译服务（服务端已配置的 `[xxx_detail]` 服务 + `Google`/`Bing`/`SiliconFlowFree`）以及文件上传说明，不暴露任何密钥 |
+| `create_upload_url` | 无 | 生成一次性、15 分钟过期的预签名上传链接（`POST /uploads/<token>`，无需 Bearer Token，适合经 Magpie 等 MCP 网关接入的场景） |
 | `submit_translation` | `service`, `lang_out` (默认 `zh-CN`), `lang_in` (默认 `auto`), `file_url` / `upload_id` / `file_base64`（三选一）, `pages` (可选), `model` (可选) | 立即返回 `task_id`，后台排队执行翻译；传入 `model` 可临时覆盖该供应商的默认模型 |
 | `get_task` | `task_id` | 返回任务状态（`queued`/`downloading`/`running`/`completed`/`failed`）、进度、错误信息以及 `mono`/`dual` PDF 下载链接 |
 
 ## HTTP 端点
 
 - `POST /mcp`：MCP Streamable HTTP 端点（需 Bearer Token）
-- `POST /upload`：上传本地 PDF（`multipart/form-data` 字段 `file` 或原始 `application/pdf` body，需 Bearer Token），返回 `upload_id` 供 `submit_translation` 使用
+- `POST /uploads/{upload_token}`：一次性预签名 PDF 上传端点（由 `create_upload_url` 生成，无需 Bearer Token）
+- `POST /upload`：直连上传本地 PDF（`multipart/form-data` 字段 `file` 或原始 `application/pdf` body，需 Bearer Token），返回 `upload_id`
 - `GET /downloads/{download_token}/{filename}`：通过 256-bit 随机令牌下载译文 PDF，不依赖网页登录
 - `GET /health`：健康检查（返回 `{"status": "ok"}`）
 
